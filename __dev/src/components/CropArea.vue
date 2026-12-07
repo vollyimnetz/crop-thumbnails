@@ -278,6 +278,7 @@ export default {
 </script>
 
 <style lang="scss">
+@use "sass:meta";
 .CropArea {
     --colorNormal: #539fea;
     --colorBg: rgba(255,255,255,.2);
@@ -287,7 +288,20 @@ export default {
         --handleSize: 40px;
     }
 
+    --checkerLight: #fff;
+    --checkerDark: #c3c4c7;
+
     position: relative;
+
+    // checkerboard instead of black behind transparent images (same look as the WordPress default crop)
+    // - the background is visible outside of the selection, the stencil preview inside of it
+    .vue-advanced-cropper__background,
+    .vue-circle-stencil__preview {
+        // conic-gradient: only horizontal/vertical edges - the usual 45deg linear-gradient technique shows a thin diagonal line in the dark squares
+        background-color: var(--checkerLight);
+        background-image: conic-gradient(var(--checkerDark) 25%, var(--checkerLight) 0 50%, var(--checkerDark) 0 75%, var(--checkerLight) 0);
+        background-size: 16px 16px;
+    }
 
     .cptLoadingSpinner { position: absolute; z-index: 2; left:calc(50% - 30px/2); top: calc(50% - 30px/2); }
     .cptOverlayMessage { position: absolute; z-index: 2; left:0; top:0; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center;
@@ -301,7 +315,8 @@ export default {
     }
 
 
-    @import 'vue-advanced-cropper/dist/theme.compact.scss';
+    @include meta.load-css('vue-advanced-cropper/dist/theme.compact.scss');
+    .vue-advanced-cropper__foreground { opacity: 0.4; }
 
     &.noOptions .vue-advanced-cropper__foreground,
     &.noOptions .vue-rectangle-stencil { visibility:hidden; }

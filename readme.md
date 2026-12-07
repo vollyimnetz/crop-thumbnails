@@ -211,6 +211,12 @@ add_filter('crop_thumbnails_activate_on_adminpages', function($oldValue) {
 
 You can customize the user permissions, that are needed to crop the thumbnails by using this filter.
 
+Since version 1.10.0 the default value (`$oldValue`) is only `true` if **both** conditions are met:
+- the user may use the plugin at all (`edit_files`, or `upload_files` if the setting "only users who can edit files" is not active), **and**
+- the user may edit this specific image (`current_user_can('edit_post', $imageId)`).
+
+So authors can only crop their own images; editors and administrators can crop all images. Return `true` from the filter if you want to allow cropping beyond that (i.e. let authors crop images of other users).
+
 Example
 ```php
 add_filter('crop_thumbnails_user_permission_check', function($oldValue, $imageId) {
@@ -223,6 +229,21 @@ add_filter('crop_thumbnails_user_permission_check', function($oldValue, $imageId
 	return $oldValue;
 }, 10, 2);
 ```
+
+### FILTER `crop_thumbnails_allow_cropping_from_scaled_image`
+
+Since WordPress 5.3 large images are scaled down (`...-scaled.jpg`) and the unscaled original is kept as `original_image`. If this original file is missing (migration, cleanup, ...) the editor tells the user and shows the resolution of the remaining scaled image. If the user confirms, the crops are created from this smaller image. The confirmation is also checked on the server (`acceptSmallerSource` in the crop request).
+
+Return `false` to disable the fallback. The editor then shows the message that the image can not be cropped.
+
+Parameters: `$allow` (bool, default `true`), `$imageId` (int).
+
+Example
+```php
+add_filter('crop_thumbnails_allow_cropping_from_scaled_image', '__return_false');
+```
+
+The crop data (filter `crop_thumbnails_crop_data`) contains `originalMissing` (bool). If it is `true`, `sourceImage.original_image` is `null`.
 
 ### FILTER `crop_thumbnails_crop_data`
 

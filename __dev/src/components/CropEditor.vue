@@ -16,11 +16,21 @@
             <div class="msg">{{errorMessage}}</div>
         </div>
 
-        <div class="mainWindow" v-if="!cropData.hiddenOnPostType && !errorMessage">
+        <div class="cptWaitingWindow cptOriginalMissingMsg" v-if="needsSmallerSourceConfirmation">
+            <div class="msg">
+                <h3>{{lang.originalMissingHeadline}}</h3>
+                <p>{{lang.originalMissingText}}</p>
+                <p class="cptSourceResolution">{{lang.originalMissingResolution}} <strong>{{originalImage.width}} x {{originalImage.height}} {{lang.pixel}}</strong></p>
+                <button type="button" class="button button-primary button-hero cptConfirmSmallerSource" @click="smallerSourceConfirmed = true">{{lang.originalMissingConfirm}}</button>
+            </div>
+        </div>
+
+        <div class="mainWindow" v-if="!cropData.hiddenOnPostType && !errorMessage && !needsSmallerSourceConfirmation">
 
             <div class="cptSelectionPane" :class="{ cptImagesAreSelected : (selectedImageSizes.length>0) }">
                 <div class="cptSelectionPaneInner">
                     <Message v-if="sourceImageHasOrientation">{{lang.message_image_orientation}}</Message>
+                    <Message v-if="cropData.originalMissing">{{lang.originalMissingActive}} {{originalImage.width}} x {{originalImage.height}} {{lang.pixel}}</Message>
                     <div class="cptToolbar">
                         <label class="cptSameRatioMode" v-if="!options?.same_ratio_mode">
                             {{lang.label_same_ratio_mode}}
@@ -116,6 +126,7 @@ export default {
     props:{
         imageId : { required: true, type: [Number, String] },
         posttype : { required: false, type: String, default: null },
+        postId : { required: false, type: [Number, String], default: null },
     },
     mounted() {
         this.doSetup();
@@ -135,6 +146,7 @@ export default {
         largeHandles: false,
 
         errorMessage: false,
+        smallerSourceConfirmed: false,//the user has to confirm to crop from the scaled image if the original is missing
         cropBaseSize: null,
     }),
     computed:{
@@ -148,7 +160,11 @@ export default {
         },
         originalImage() {
             if(!this.cropData) return null;
-            return this.cropData.sourceImage.original_image;
+            //if the original is missing the server sends null - the scaled image ("full") is the source then
+            return this.cropData.sourceImage.original_image ?? this.cropData.sourceImage.full;
+        },
+        needsSmallerSourceConfirmation() {
+            return !!this.cropData?.originalMissing && !this.smallerSourceConfirmed && !this.errorMessage && !this.cropData.hiddenOnPostType;
         },
         filteredImageSizes() {
             let result = this.cropData.imageSizes;
@@ -190,7 +206,7 @@ export default {
             return false;
         },
         hasScaledFullImage() {
-            return this.cropData.sourceImage.full.width !== this.cropData.sourceImage.original_image.width;
+            return this.cropData.sourceImage.full.width !== this.originalImage.width;
         },
         isScaledFullImage() {
             return this.hasScaledFullImage && this.cropData.sourceImage.full.width === this.cropImage.width;
@@ -265,7 +281,8 @@ export default {
         loadCropData() {
             let params = {
                 imageId : this.imageId,
-                posttype : this.posttype
+                posttype : this.posttype,
+                postId : this.postId
             };
             this.loading = true;
             this.errorMessage = false;
@@ -279,16 +296,22 @@ export default {
                     delete this.cropData.nonce;
                 })
                 .catch((error) => {
-                    this.cropData = error.response.data;
-                    this.nonce = this.cropData.nonce;
+                    //the response may be missing (network error) or not an object (html error page of a php fatal error)
+                    const status = error?.response?.status ?? error?.status ?? 0;
+                    const data = (error?.response?.data && typeof error.response.data==='object') ? error.response.data : {};
+                    this.cropData = data;
+                    this.nonce = data.nonce;
                     delete this.cropData.nonce;
-                    this.errorMessage = 'ERROR';
-                    if(error.response.data.lang) this.errorMessage = error.response.data.lang.unknownError;
-                    if(error.status===403) {
-                        if(error.response.data.message) this.errorMessage = error.response.data.message;
-                        if(error.response.data.lang) this.errorMessage = error.response.data.lang.noPermission;
+
+                    //fallback if the server could not deliver the translations
+                    this.errorMessage = 'Error' + (status ? ' (HTTP '+status+')' : '') + ': the server could not process the request.';
+                    if(data.lang) this.errorMessage = data.lang.unknownError;
+                    if(status===404 && data.lang?.imageFileMissing) this.errorMessage = data.lang.imageFileMissing;
+                    if(status===403) {
+                        if(data.message) this.errorMessage = data.message;
+                        if(data.lang) this.errorMessage = data.lang.noPermission;
                     }
-                    console.error('crop-thumbnails connection error', this.errorMessage, this.cropData);
+                    console.error('crop-thumbnails connection error', this.errorMessage, status, this.cropData);
                 })
                 .finally(() => {
                     this.loading = false;
@@ -303,8 +326,20 @@ export default {
                         this.cropData.imageSizes.forEach(elem => {
                             elem.notYetCropped = elem.url === this.cropData.sourceImage.full.url;
                         });
+
+                        this.preselectSingleImageSize();
                     }
                 });
+        },
+        /**
+         * If there is only one image size to crop, there is nothing to choose - select it right away.
+         * (The user may still deselect it.)
+         */
+        preselectSingleImageSize() {
+            if(this.errorMessage || this.cropData.hiddenOnPostType) return;
+            if(!this.cropImage || this.cropData.imageSizes.length!==1) return;
+            if(this.selectedImageSizes.length>0) return;
+            this.toggleActive(this.cropData.imageSizes[0]);
         },
         isLowRes(image) {
             return isLowRes(image, this.realCurrentCropSize);
@@ -423,6 +458,9 @@ export default {
                         activeImageSizes : this.selectedImageSizesData
                     }
                 };
+                if(this.cropData.originalMissing && this.smallerSourceConfirmed) {
+                    cropRequest.crop_thumbnails.acceptSmallerSource = true;
+                }
 
                 saveCrop(cropRequest)
                     .then((response) => {
